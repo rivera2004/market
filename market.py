@@ -191,14 +191,15 @@ class Colaborador(EntidadBase):
 
 
 class Factura:
-    def __init__(self, id_factura, cliente_obj, producto_obj, cantidad, fecha, metodo_pago):
+    def __init__(self, id_factura, cliente_obj, producto_obj=None, cantidad=0, fecha="", metodo_pago=""):
         self.__id_factura = id_factura
-        self.__cliente = cliente_obj  # Store the client object
-        self.__producto = producto_obj  # Store the product object
+        self.__cliente = cliente_obj
+        self.__producto = producto_obj
         self.__cantidad = cantidad
-        self.__total = 0 # Initialize total to 0, calculate later
+        self.__total = 0.0
         self.__fecha = fecha
         self.__metodo_pago = metodo_pago
+        self.__detalles = []  # Lista de DetalleFactura para multi-producto
 
     # Getters
     def get_id_factura(self):
@@ -222,6 +223,9 @@ class Factura:
     def get_metodo_pago(self):
         return self.__metodo_pago
 
+    def get_detalles(self):
+        return self.__detalles
+
     # Setters
     def set_metodo_pago(self, nuevo_metodo):
         self.__metodo_pago = nuevo_metodo
@@ -232,24 +236,43 @@ class Factura:
         else:
             print("El total no puede ser negativo.")
 
+    def agregar_detalle(self, detalle_obj):
+        self.__detalles.append(detalle_obj)
+
     # Encapsulated methods
     def calcular_total(self):
-        if self.__producto and self.__cantidad > 0:
+        if self.__detalles:
+            total_sum = sum(d.get_subtotal() for d in self.__detalles)
+            self.set_total(total_sum)
+        elif self.__producto and self.__cantidad > 0:
             self.set_total(self.__producto.get_precio() * self.__cantidad)
         else:
             print("No se puede calcular el total. Producto o cantidad inválidos.")
 
     def mostrar_factura(self):
+        lineas_items = ""
+        if self.__detalles:
+            lineas_items = "\n".join([
+                f"    - {d.get_producto().get_nombre()} x{d.get_cantidad()} @ ${d.get_producto().get_precio():.2f} = ${d.get_subtotal():.2f}"
+                for d in self.__detalles
+            ])
+        elif self.__producto:
+            lineas_items = f"    - {self.get_producto().get_nombre()} x{self.get_cantidad()} = ${self.get_total():.2f}"
+
+        cliente_nombre = f"{self.get_cliente().get_nombre()} {self.get_cliente().get_apellido()}" if self.get_cliente() else "N/A"
+
         return (
-            f"  --- FACTURA ---\n" +
-            f"  ID Factura: {self.get_id_factura()}\n" +
-            f"  Fecha: {self.get_fecha()}\n" +
-            f"  Método de Pago: {self.get_metodo_pago()}\n" +
-            f"  Cliente: {self.get_cliente().get_nombre()} {self.get_cliente().get_apellido()}\n" +
-            f"  Producto: {self.get_producto().get_nombre()}\n" +
-            f"  Cantidad: {self.get_cantidad()}\n" +
-            f"  Total: ${self.get_total():.2f}\n" +
-            f"  -----------------"
+            f"  ================ FACTURA DE VENTA ================\n" +
+            f"  ID Factura   : #{self.get_id_factura()}\n" +
+            f"  Fecha        : {self.get_fecha()}\n" +
+            f"  Método Pago  : {self.get_metodo_pago()}\n" +
+            f"  Cliente      : {cliente_nombre}\n" +
+            f"  --------------------------------------------------\n" +
+            f"  ÍTEMS ADQUIRIDOS:\n" +
+            f"{lineas_items}\n" +
+            f"  --------------------------------------------------\n" +
+            f"  TOTAL A PAGAR: ${self.get_total():.2f}\n" +
+            f"  =================================================="
         )
 
 

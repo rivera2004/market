@@ -12,19 +12,22 @@ from market import (
 class MarketGUI:
     def __init__(self, root):
         self.root = root
-        self.root.title("Sistema de Ventas Market - GUI con SQLite3 (Auto-Increment)")
-        self.root.geometry("1100x720")
-        self.root.minsize(950, 600)
+        self.root.title("Sistema de Ventas Market - Facturación Multi-Producto (SQLite3)")
+        self.root.geometry("1150x750")
+        self.root.minsize(1000, 650)
 
         # Inicializar Administrador de Base de Datos SQLite3
         self.db = DatabaseManager()
 
-        # Estructuras de datos en memoria para almacenar las entidades
+        # Estructuras de datos en memoria
         self.productos = {}      # id -> Producto
         self.clientes = {}       # id -> Cliente
         self.proveedores = {}    # id -> Proveedor
         self.colaboradores = {}  # id -> Colaborador
         self.facturas = {}       # id -> Factura
+
+        # Carrito de compras temporal (para facturación multi-producto)
+        self.carrito = []        # Lista de dicts: [{'prod_id', 'producto', 'cantidad', 'subtotal'}]
 
         # Configuración de estilos
         self.setup_styles()
@@ -44,7 +47,7 @@ class MarketGUI:
         self.notebook.add(self.tab_clientes, text=" 👤 Clientes ")
         self.notebook.add(self.tab_proveedores, text=" 🚚 Proveedores ")
         self.notebook.add(self.tab_colaboradores, text=" 👔 Colaboradores ")
-        self.notebook.add(self.tab_ventas, text=" 🧾 Facturación y Ventas ")
+        self.notebook.add(self.tab_ventas, text=" 🧾 Facturación Multi-Producto ")
 
         # Construir cada pestaña
         self.build_productos_tab()
@@ -122,7 +125,7 @@ class MarketGUI:
             self.colaboradores[col_id] = colab
         self.listar_colaboradores()
 
-        # 5. Cargar Facturas
+        # 5. Cargar Facturas e Ítems
         self.facturas.clear()
         for i in self.tree_facturas.get_children():
             self.tree_facturas.delete(i)
@@ -130,20 +133,40 @@ class MarketGUI:
         for row in self.db.get_facturas():
             f_id, cliente_id, producto_id, cantidad, total, fecha, metodo_pago = row
             cliente_obj = self.clientes.get(cliente_id)
-            producto_obj = self.productos.get(producto_id)
 
-            if cliente_obj and producto_obj:
-                fact = Factura(f_id, cliente_obj, producto_obj, cantidad, fecha, metodo_pago)
-                fact.set_total(total)
+            if cliente_obj:
+                fact = Factura(f_id, cliente_obj, fecha=fecha, metodo_pago=metodo_pago)
+
+                # Cargar detalles de esta factura desde SQLite
+                detalles_db = self.db.get_detalles_factura(f_id)
+                cant_items = 0
+                for d_row in detalles_db:
+                    d_id, p_id, cant, subtotal = d_row
+                    prod_obj = self.productos.get(p_id)
+                    if prod_obj:
+                        det = DetalleFactura(d_id, fact, prod_obj, cant)
+                        det.set_subtotal(subtotal)
+                        fact.agregar_detalle(det)
+                        cant_items += cant
+
+                if not detalles_db and producto_id and producto_id in self.productos:
+                    # Compatibilidad con facturas antiguas de 1 producto
+                    prod_obj = self.productos[producto_id]
+                    det = DetalleFactura(0, fact, prod_obj, cantidad)
+                    det.set_subtotal(total)
+                    fact.agregar_detalle(det)
+                    cant_items = cantidad
+
+                fact.calcular_total()
                 self.facturas[f_id] = fact
 
                 self.tree_facturas.insert("", "end", values=(
                     f_id,
                     f"{cliente_obj.get_nombre()} {cliente_obj.get_apellido()}",
-                    producto_obj.get_nombre(),
-                    cantidad,
+                    len(fact.get_detalles()),
+                    cant_items,
                     metodo_pago,
-                    f"${total:.2f}",
+                    f"${fact.get_total():.2f}",
                     fecha
                 ))
 
@@ -234,7 +257,6 @@ class MarketGUI:
                 messagebox.showwarning("Atención", "Todos los campos de texto son obligatorios.")
                 return
 
-            # Insertar en SQLite (ID Auto-incrementable)
             auto_id = self.db.insert_producto(nombre, cat, marca, precio, stock, fecha)
 
             nuevo_prod = Producto(auto_id, nombre, cat, marca, precio, stock, fecha)
@@ -375,7 +397,6 @@ class MarketGUI:
                 messagebox.showwarning("Atención", "Complete los campos obligatorios del cliente.")
                 return
 
-            # Insertar en SQLite3 (ID Auto-incrementable)
             auto_id = self.db.insert_cliente(cedula, nombre, apellido, edad, direccion, telefono, correo)
 
             nuevo_cli = Cliente(auto_id, nombre, apellido, edad, direccion, telefono, correo)
@@ -468,7 +489,6 @@ class MarketGUI:
             messagebox.showwarning("Atención", "Complete los campos obligatorios del proveedor.")
             return
 
-        # Insertar en SQLite3 (ID Auto-incrementable)
         auto_id = self.db.insert_proveedor(nombre, ciudad, cat, fecha, tel, correo)
 
         nuevo_prov = Proveedor(auto_id, ciudad, nombre, cat, fecha, tel, correo)
@@ -560,7 +580,6 @@ class MarketGUI:
                 messagebox.showwarning("Atención", "Complete los campos obligatorios del colaborador.")
                 return
 
-            # Insertar en SQLite3 (ID Auto-incrementable)
             auto_id = self.db.insert_colaborador(nombre, cargo, sueldo, horario, tel)
 
             nuevo_col = Colaborador(auto_id, nombre, cargo, sueldo, horario, tel)
@@ -596,7 +615,7 @@ class MarketGUI:
             messagebox.showerror("Error", "Ingrese una cantidad numérica válida para el incremento.")
 
     # -------------------------------------------------------------------------
-    # TAB 5: FACTURACIÓN Y VENTAS
+    # TAB 5: FACTURACIÓN MULTI-PRODUCTO Y VENTAS
     # -------------------------------------------------------------------------
     def build_ventas_tab(self):
         left_frame = ttk.Frame(self.tab_ventas)
@@ -605,52 +624,86 @@ class MarketGUI:
         right_frame = ttk.LabelFrame(self.tab_ventas, text=" Vista Previa de Comprobante / Factura ")
         right_frame.pack(side="right", fill="both", expand=False, padx=5, pady=5)
 
-        # Formulario de Facturación
-        form_frame = ttk.LabelFrame(left_frame, text=" Generar Nueva Venta / Factura ")
-        form_frame.pack(fill="x", padx=5, pady=5)
+        # 1. Datos Generales de la Venta
+        header_frame = ttk.LabelFrame(left_frame, text=" 1. Datos de Venta ")
+        header_frame.pack(fill="x", padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Cliente:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
-        self.combo_cli = ttk.Combobox(form_frame, state="readonly", width=30)
+        ttk.Label(header_frame, text="Cliente:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
+        self.combo_cli = ttk.Combobox(header_frame, state="readonly", width=25)
         self.combo_cli.grid(row=0, column=1, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Producto:").grid(row=1, column=0, sticky="w", padx=5, pady=5)
-        self.combo_prod = ttk.Combobox(form_frame, state="readonly", width=30)
-        self.combo_prod.grid(row=1, column=1, padx=5, pady=5)
+        ttk.Label(header_frame, text="Vendedor:").grid(row=0, column=2, sticky="w", padx=5, pady=5)
+        self.combo_col = ttk.Combobox(header_frame, state="readonly", width=25)
+        self.combo_col.grid(row=0, column=3, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Vendedor / Colaborador:").grid(row=2, column=0, sticky="w", padx=5, pady=5)
-        self.combo_col = ttk.Combobox(form_frame, state="readonly", width=30)
-        self.combo_col.grid(row=2, column=1, padx=5, pady=5)
-
-        ttk.Label(form_frame, text="Cantidad:").grid(row=3, column=0, sticky="w", padx=5, pady=5)
-        self.ent_venta_cant = ttk.Entry(form_frame, width=12)
-        self.ent_venta_cant.insert(0, "1")
-        self.ent_venta_cant.grid(row=3, column=1, sticky="w", padx=5, pady=5)
-
-        ttk.Label(form_frame, text="Método de Pago:").grid(row=4, column=0, sticky="w", padx=5, pady=5)
-        self.combo_pago = ttk.Combobox(form_frame, state="readonly", values=["Efectivo", "Tarjeta", "Transferencia"], width=28)
+        ttk.Label(header_frame, text="Método Pago:").grid(row=0, column=4, sticky="w", padx=5, pady=5)
+        self.combo_pago = ttk.Combobox(header_frame, state="readonly", values=["Efectivo", "Tarjeta", "Transferencia"], width=15)
         self.combo_pago.current(0)
-        self.combo_pago.grid(row=4, column=1, padx=5, pady=5)
+        self.combo_pago.grid(row=0, column=5, padx=5, pady=5)
 
-        btn_facturar = ttk.Button(form_frame, text="⚡ Generar Factura y Procesar Venta", command=self.procesar_venta)
-        btn_facturar.grid(row=5, column=0, columnspan=2, padx=5, pady=10, sticky="ew")
+        # 2. Agregar Producto al Carrito
+        cart_add_frame = ttk.LabelFrame(left_frame, text=" 2. Seleccionar Producto para la Factura ")
+        cart_add_frame.pack(fill="x", padx=5, pady=5)
 
-        # Tabla de Historial
-        table_frame = ttk.LabelFrame(left_frame, text=" Historial de Facturas Emitidas (SQLite) ")
-        table_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        ttk.Label(cart_add_frame, text="Producto:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
+        self.combo_prod = ttk.Combobox(cart_add_frame, state="readonly", width=35)
+        self.combo_prod.grid(row=0, column=1, padx=5, pady=5)
 
-        cols = ("ID Factura", "Cliente", "Producto", "Cant.", "Método", "Total", "Fecha")
-        self.tree_facturas = ttk.Treeview(table_frame, columns=cols, show="headings", height=8)
-        for c in cols:
+        ttk.Label(cart_add_frame, text="Cantidad:").grid(row=0, column=2, sticky="w", padx=5, pady=5)
+        self.ent_venta_cant = ttk.Entry(cart_add_frame, width=8)
+        self.ent_venta_cant.insert(0, "1")
+        self.ent_venta_cant.grid(row=0, column=3, padx=5, pady=5)
+
+        btn_add_cart = ttk.Button(cart_add_frame, text="🛒 Agregar al Carrito", command=self.agregar_al_carrito)
+        btn_add_cart.grid(row=0, column=4, padx=10, pady=5)
+
+        # 3. Carrito de Compras
+        cart_list_frame = ttk.LabelFrame(left_frame, text=" 3. Carrito de Compras (Ítems de la Factura) ")
+        cart_list_frame.pack(fill="both", expand=True, padx=5, pady=5)
+
+        cols_cart = ("Producto", "Precio Unitario", "Cantidad", "Subtotal")
+        self.tree_cart = ttk.Treeview(cart_list_frame, columns=cols_cart, show="headings", height=5)
+        for c in cols_cart:
+            self.tree_cart.heading(c, text=c)
+            self.tree_cart.column(c, anchor="center" if c in ("Precio Unitario", "Cantidad", "Subtotal") else "w", width=110)
+
+        scrollbar_cart = ttk.Scrollbar(cart_list_frame, orient="vertical", command=self.tree_cart.yview)
+        self.tree_cart.configure(yscrollcommand=scrollbar_cart.set)
+        self.tree_cart.pack(side="left", fill="both", expand=True, padx=(5, 0), pady=5)
+        scrollbar_cart.pack(side="right", fill="y", padx=(0, 5), pady=5)
+
+        # Panel inferior de Carrito (Botón Quitar + Total Label + Botón Finalizar)
+        cart_bottom = ttk.Frame(left_frame)
+        cart_bottom.pack(fill="x", padx=5, pady=5)
+
+        btn_remove_cart = ttk.Button(cart_bottom, text="❌ Quitar Ítem", command=self.quitar_del_carrito)
+        btn_remove_cart.pack(side="left", padx=5)
+
+        self.lbl_total_carrito = ttk.Label(cart_bottom, text="TOTAL: $ 0.00", font=("Segoe UI", 12, "bold"), foreground="#27ae60")
+        self.lbl_total_carrito.pack(side="left", padx=30)
+
+        btn_finalizar = ttk.Button(cart_bottom, text="⚡ Finalizar y Emitir Factura Multi-Producto", command=self.procesar_venta_multi)
+        btn_finalizar.pack(side="right", padx=5)
+
+        # 4. Historial de Facturas
+        hist_frame = ttk.LabelFrame(left_frame, text=" Historial de Facturas Emitidas (Seleccione para ver comprobante) ")
+        hist_frame.pack(fill="both", expand=True, padx=5, pady=5)
+
+        cols_hist = ("ID Factura", "Cliente", "Tipos Prod.", "Cant. Total", "Método", "Total ($)", "Fecha")
+        self.tree_facturas = ttk.Treeview(hist_frame, columns=cols_hist, show="headings", height=5)
+        for c in cols_hist:
             self.tree_facturas.heading(c, text=c)
-            self.tree_facturas.column(c, anchor="center" if c in ("ID Factura", "Cant.", "Total", "Fecha") else "w", width=100)
+            self.tree_facturas.column(c, anchor="center" if c in ("ID Factura", "Tipos Prod.", "Cant. Total", "Total ($)", "Fecha") else "w", width=95)
 
-        scrollbar_fact = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree_facturas.yview)
+        self.tree_facturas.bind("<<TreeviewSelect>>", self.on_select_factura_historial)
+
+        scrollbar_fact = ttk.Scrollbar(hist_frame, orient="vertical", command=self.tree_facturas.yview)
         self.tree_facturas.configure(yscrollcommand=scrollbar_fact.set)
         self.tree_facturas.pack(side="left", fill="both", expand=True, padx=(5, 0), pady=5)
         scrollbar_fact.pack(side="right", fill="y", padx=(0, 5), pady=5)
 
-        # Texto del comprobante
-        self.txt_factura = scrolledtext.ScrolledText(right_frame, width=42, height=30, font=("Consolas", 9))
+        # Texto del comprobante a la derecha
+        self.txt_factura = scrolledtext.ScrolledText(right_frame, width=46, height=35, font=("Consolas", 9))
         self.txt_factura.pack(fill="both", expand=True, padx=5, pady=5)
 
     def actualizar_combos_ventas(self):
@@ -669,79 +722,201 @@ class MarketGUI:
         if col_list:
             self.combo_col.current(0)
 
-    def procesar_venta(self):
-        if not self.combo_cli.get() or not self.combo_prod.get() or not self.combo_col.get():
-            messagebox.showwarning("Atención", "Debe seleccionar un cliente, producto y colaborador.")
+    def agregar_al_carrito(self):
+        if not self.combo_prod.get():
+            messagebox.showwarning("Atención", "Seleccione un producto para agregar al carrito.")
             return
 
         try:
-            cli_id = int(self.combo_cli.get().split(" - ")[0])
             prod_id = int(self.combo_prod.get().split(" - ")[0])
-            col_id = int(self.combo_col.get().split(" - ")[0])
             cant = int(self.ent_venta_cant.get().strip())
-            metodo_pago = self.combo_pago.get()
 
             if cant <= 0:
                 messagebox.showwarning("Atención", "La cantidad debe ser mayor a 0.")
                 return
 
-            cliente_obj = self.clientes.get(cli_id)
-            producto_obj = self.productos.get(prod_id)
-            colaborador_obj = self.colaboradores.get(col_id)
-
-            if producto_obj.get_stock() < cant:
-                messagebox.showerror("Error de Stock", f"Stock insuficiente para {producto_obj.get_nombre()}. Stock actual: {producto_obj.get_stock()}")
+            prod_obj = self.productos.get(prod_id)
+            if not prod_obj:
                 return
 
-            # Descontar stock en objeto y en SQLite
-            nuevo_stock = producto_obj.get_stock() - cant
-            producto_obj.set_stock(nuevo_stock)
-            self.db.update_producto_stock(prod_id, nuevo_stock)
+            # Verificar cantidad acumulada ya existente en el carrito
+            cant_actual_en_carrito = sum(item["cantidad"] for item in self.carrito if item["prod_id"] == prod_id)
+            cant_total_deseada = cant_actual_en_carrito + cant
 
-            # Insertar Factura en SQLite (ID Auto-incrementable)
+            if cant_total_deseada > prod_obj.get_stock():
+                messagebox.showerror(
+                    "Stock Insuficiente",
+                    f"No hay suficiente stock para {prod_obj.get_nombre()}.\n"
+                    f"Stock disponible: {prod_obj.get_stock()}\n"
+                    f"Cantidad ya en carrito: {cant_actual_en_carrito}"
+                )
+                return
+
+            # Si el producto ya estaba en el carrito, actualizar cantidad y subtotal
+            encontrado = False
+            for item in self.carrito:
+                if item["prod_id"] == prod_id:
+                    item["cantidad"] += cant
+                    item["subtotal"] = item["cantidad"] * prod_obj.get_precio()
+                    encontrado = True
+                    break
+
+            if not encontrado:
+                subtotal = cant * prod_obj.get_precio()
+                self.carrito.append({
+                    "prod_id": prod_id,
+                    "producto": prod_obj,
+                    "cantidad": cant,
+                    "subtotal": subtotal
+                })
+
+            self.refrescar_carrito_ui()
+            self.status_var.set(f"'{prod_obj.get_nombre()}' x{cant} agregado al carrito.")
+            self.ent_venta_cant.delete(0, tk.END)
+            self.ent_venta_cant.insert(0, "1")
+
+        except ValueError:
+            messagebox.showerror("Error", "Ingrese una cantidad entera válida.")
+
+    def quitar_del_carrito(self):
+        selected = self.tree_cart.selection()
+        if not selected:
+            messagebox.showwarning("Atención", "Seleccione un ítem del carrito para quitar.")
+            return
+
+        idx = self.tree_cart.index(selected[0])
+        if 0 <= idx < len(self.carrito):
+            item_removido = self.carrito.pop(idx)
+            self.refrescar_carrito_ui()
+            self.status_var.set(f"'{item_removido['producto'].get_nombre()}' quitado del carrito.")
+
+    def refrescar_carrito_ui(self):
+        for i in self.tree_cart.get_children():
+            self.tree_cart.delete(i)
+
+        total_acumulado = 0.0
+        for item in self.carrito:
+            prod = item["producto"]
+            cant = item["cantidad"]
+            subt = item["subtotal"]
+            total_acumulado += subt
+
+            self.tree_cart.insert("", "end", values=(
+                prod.get_nombre(),
+                f"${prod.get_precio():.2f}",
+                cant,
+                f"${subt:.2f}"
+            ))
+
+        self.lbl_total_carrito.config(text=f"TOTAL: $ {total_acumulado:.2f}")
+
+    def procesar_venta_multi(self):
+        if not self.carrito:
+            messagebox.showwarning("Carrito Vacío", "Agregue al menos un producto al carrito antes de emitir la factura.")
+            return
+
+        if not self.combo_cli.get() or not self.combo_col.get():
+            messagebox.showwarning("Atención", "Seleccione un Cliente y un Vendedor.")
+            return
+
+        try:
+            cli_id = int(self.combo_cli.get().split(" - ")[0])
+            col_id = int(self.combo_col.get().split(" - ")[0])
+            metodo_pago = self.combo_pago.get()
+
+            cliente_obj = self.clientes.get(cli_id)
+            colaborador_obj = self.colaboradores.get(col_id)
+
+            # Re-verificar stock disponible de todos los ítems antes de confirmar
+            for item in self.carrito:
+                prod = item["producto"]
+                cant = item["cantidad"]
+                if prod.get_stock() < cant:
+                    messagebox.showerror("Error de Stock", f"El producto {prod.get_nombre()} ya no tiene stock suficiente. Stock actual: {prod.get_stock()}")
+                    return
+
             fecha_hoy = datetime.date.today().strftime("%Y-%m-%d")
-            total = producto_obj.get_precio() * cant
+            total_factura = sum(item["subtotal"] for item in self.carrito)
+            primer_prod_id = self.carrito[0]["prod_id"] if self.carrito else 0
+            cant_total_articulos = sum(item["cantidad"] for item in self.carrito)
 
-            factura_id = self.db.insert_factura(cli_id, prod_id, cant, total, fecha_hoy, metodo_pago)
+            # 1. Insertar Factura Maestra en SQLite3
+            factura_id = self.db.insert_factura(
+                cli_id, primer_prod_id, cant_total_articulos, total_factura, fecha_hoy, metodo_pago
+            )
 
-            factura = Factura(factura_id, cliente_obj, producto_obj, cant, fecha_hoy, metodo_pago)
-            factura.set_total(total)
+            # Crear objeto Factura en Python
+            factura = Factura(factura_id, cliente_obj, fecha=fecha_hoy, metodo_pago=metodo_pago)
+
+            # 2. Descontar Stock e Insertar Detalles de Factura
+            for item in self.carrito:
+                prod = item["producto"]
+                cant = item["cantidad"]
+                subt = item["subtotal"]
+
+                # Descontar stock
+                nuevo_stock = prod.get_stock() - cant
+                prod.set_stock(nuevo_stock)
+                self.db.update_producto_stock(prod.get_id_entidad(), nuevo_stock)
+
+                # Insertar DetalleFactura en SQLite3
+                detalle_id = self.db.insert_detalle_factura(factura_id, prod.get_id_entidad(), cant, subt)
+
+                # Crear objeto DetalleFactura
+                det = DetalleFactura(detalle_id, factura, prod, cant)
+                det.set_subtotal(subt)
+                factura.agregar_detalle(det)
+
+            factura.calcular_total()
             self.facturas[factura_id] = factura
 
-            # Insertar DetalleFactura en SQLite
-            self.db.insert_detalle_factura(factura_id, prod_id, cant, total)
-
-            # Insertar VentaColaborador (comisión del 5%)
-            comision = total * 0.05
+            # 3. Registrar Venta Colaborador (5% de comisión sobre el Gran Total)
+            comision = total_factura * 0.05
             self.db.insert_venta_colaborador(col_id, factura_id, comision)
 
-            # Refrescar tablas
+            # Refrescar listas de productos e inventarios
             self.listar_productos()
             self.actualizar_combos_ventas()
 
-            # Insertar en tabla de historial
+            # Insertar en tabla de historial de facturas
             self.tree_facturas.insert("", "end", values=(
                 factura_id,
                 f"{cliente_obj.get_nombre()} {cliente_obj.get_apellido()}",
-                producto_obj.get_nombre(),
-                cant,
+                len(self.carrito),
+                cant_total_articulos,
                 metodo_pago,
-                f"${total:.2f}",
+                f"${total_factura:.2f}",
                 fecha_hoy
             ))
 
-            # Mostrar comprobante en el cuadro de texto
+            # Mostrar comprobante detallado
             self.txt_factura.delete("1.0", tk.END)
             self.txt_factura.insert(tk.END, factura.mostrar_factura() + "\n\n")
-            self.txt_factura.insert(tk.END, f"  Vendedor: {colaborador_obj.get_nombre()}\n")
+            self.txt_factura.insert(tk.END, f"  Vendedor: {colaborador_obj.get_nombre()} ({colaborador_obj.get_cargo()})\n")
             self.txt_factura.insert(tk.END, f"  Comisión Vendedor (5%): ${comision:.2f}\n")
-            self.txt_factura.insert(tk.END, f"  -----------------\n")
+            self.txt_factura.insert(tk.END, f"  ==================================================\n")
 
-            self.status_var.set(f"Factura #{factura_id} guardada en SQLite3. Total: ${total:.2f}")
-            messagebox.showinfo("Venta Exitosa", f"Factura #{factura_id} registrada con éxito en SQLite3.")
+            # Limpiar carrito
+            self.carrito.clear()
+            self.refrescar_carrito_ui()
 
-        except ValueError:
-            messagebox.showerror("Error", "Ingrese una cantidad válida.")
+            self.status_var.set(f"Factura Multi-Producto #{factura_id} emitida con éxito. Total: ${total_factura:.2f}")
+            messagebox.showinfo("Venta Exitosa", f"Factura #{factura_id} con {len(factura.get_detalles())} productos registrada exitosamente.")
+
+        except ValueError as e:
+            messagebox.showerror("Error", f"Ocurrió un error al procesar la venta: {e}")
+
+    def on_select_factura_historial(self, event):
+        selected = self.tree_facturas.selection()
+        if not selected:
+            return
+        item = self.tree_facturas.item(selected[0])
+        fact_id = item["values"][0]
+        factura = self.facturas.get(fact_id)
+
+        if factura:
+            self.txt_factura.delete("1.0", tk.END)
+            self.txt_factura.insert(tk.END, factura.mostrar_factura() + "\n")
 
 
 if __name__ == "__main__":

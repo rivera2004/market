@@ -275,3 +275,14 @@ class DatabaseManager:
             """, (colaborador_id, factura_id, comision))
             conn.commit()
             return cursor.lastrowid
+
+    def get_detalles_factura(self, factura_id):
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT id, producto_id, cantidad, subtotal
+                FROM detalles_factura
+                WHERE factura_id = ?
+            """, (factura_id,))
+            return cursor.fetchall()
+
