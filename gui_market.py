@@ -1,6 +1,8 @@
 import datetime
 import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext
+
+from database import DatabaseManager
 from market import (
     Producto, Cliente, Proveedor, Colaborador,
     Factura, DetalleFactura, ProductoProveedor, VentaColaborador, ClienteProducto
@@ -10,24 +12,22 @@ from market import (
 class MarketGUI:
     def __init__(self, root):
         self.root = root
-        self.root.title("Sistema de Ventas Market - GUI (POO)")
-        self.root.geometry("1100x700")
+        self.root.title("Sistema de Ventas Market - GUI con SQLite3 (Auto-Increment)")
+        self.root.geometry("1100x720")
         self.root.minsize(950, 600)
 
-        # Configuración de estilos
-        self.setup_styles()
+        # Inicializar Administrador de Base de Datos SQLite3
+        self.db = DatabaseManager()
 
         # Estructuras de datos en memoria para almacenar las entidades
         self.productos = {}      # id -> Producto
-        self.clientes = {}       # cedula -> Cliente
+        self.clientes = {}       # id -> Cliente
         self.proveedores = {}    # id -> Proveedor
         self.colaboradores = {}  # id -> Colaborador
-        self.facturas = []       # lista de Factura
-        self.ventas_colaborador = []
-        self.autoincrement_factura = 401
+        self.facturas = {}       # id -> Factura
 
-        # Cargar datos iniciales de prueba
-        self.cargar_datos_iniciales()
+        # Configuración de estilos
+        self.setup_styles()
 
         # Crear contenedores de la interfaz (Notebook con Pestañas)
         self.notebook = ttk.Notebook(self.root)
@@ -53,8 +53,11 @@ class MarketGUI:
         self.build_colaboradores_tab()
         self.build_ventas_tab()
 
+        # Cargar datos desde SQLite3
+        self.cargar_datos_db()
+
         # Barra de estado
-        self.status_var = tk.StringVar(value="Sistema listo y cargado correctamente.")
+        self.status_var = tk.StringVar(value="Base de datos SQLite3 conectada. Sistema listo.")
         status_bar = ttk.Label(self.root, textvariable=self.status_var, relief="sunken", anchor="w", padding=(5, 3))
         status_bar.pack(side="bottom", fill="x")
 
@@ -62,7 +65,6 @@ class MarketGUI:
         style = ttk.Style()
         style.theme_use("clam")
 
-        # Paleta de colores elegante y moderna
         BG_COLOR = "#f4f6f9"
         PRIMARY_COLOR = "#2c3e50"
         ACCENT_COLOR = "#3498db"
@@ -82,68 +84,102 @@ class MarketGUI:
         style.configure("TNotebook.Tab", font=("Segoe UI", 10, "bold"), padding=[12, 6], background="#dcdcdc")
         style.map("TNotebook.Tab", background=[("selected", PRIMARY_COLOR)], foreground=[("selected", "white")])
 
-        # Estilo de tablas (Treeview)
         style.configure("Treeview", font=("Segoe UI", 9), rowheight=26)
         style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"), background=PRIMARY_COLOR, foreground="white")
         style.map("Treeview.Heading", background=[("active", ACCENT_COLOR)])
 
-    def cargar_datos_iniciales(self):
-        p1 = Producto(1, "Laptop Dell", "Electrónica", "Dell", 1200.0, 10, datetime.date.today().strftime("%Y-%m-%d"))
-        p2 = Producto(2, "Mouse Inalámbrico", "Accesorios", "Logitech", 25.0, 50, datetime.date.today().strftime("%Y-%m-%d"))
-        p3 = Producto(3, "Teclado Mecánico", "Accesorios", "Redragon", 60.0, 30, datetime.date.today().strftime("%Y-%m-%d"))
-        self.productos[p1.get_id_entidad()] = p1
-        self.productos[p2.get_id_entidad()] = p2
-        self.productos[p3.get_id_entidad()] = p3
+    def cargar_datos_db(self):
+        # 1. Cargar Productos
+        self.productos.clear()
+        for row in self.db.get_productos():
+            p_id, nombre, cat, marca, precio, stock, fecha = row
+            prod = Producto(p_id, nombre, cat, marca, precio, stock, fecha)
+            self.productos[p_id] = prod
+        self.listar_productos()
 
-        c1 = Cliente(101, "Andrés", "Ramírez", 25, "Machala", "0987654321", "andres@mail.com")
-        c2 = Cliente(102, "Carolina", "Mendoza", 30, "Guayaquil", "0991234567", "caro@mail.com")
-        self.clientes[c1.get_id_entidad()] = c1
-        self.clientes[c2.get_id_entidad()] = c2
+        # 2. Cargar Clientes
+        self.clientes.clear()
+        for row in self.db.get_clientes():
+            c_id, cedula, nombre, apellido, edad, direccion, telefono, correo = row
+            cli = Cliente(c_id, nombre, apellido, edad, direccion, telefono, correo)
+            cli._cedula = cedula
+            self.clientes[c_id] = cli
+        self.listar_clientes()
 
-        pr1 = Proveedor(201, "Quito", "TechSupplier", "Electrónica", "2026-06-01", "022345678", "proveedor@tech.com")
-        self.proveedores[pr1.get_id_entidad()] = pr1
+        # 3. Cargar Proveedores
+        self.proveedores.clear()
+        for row in self.db.get_proveedores():
+            pr_id, nombre, ciudad, cat, fecha, tel, correo = row
+            prov = Proveedor(pr_id, ciudad, nombre, cat, fecha, tel, correo)
+            self.proveedores[pr_id] = prov
+        self.listar_proveedores()
 
-        col1 = Colaborador(301, "María", "Vendedora", 800.0, "08:00-16:00", "0955123456")
-        col2 = Colaborador(302, "Carlos", "Cajero", 750.0, "12:00-20:00", "0988765432")
-        self.colaboradores[col1.get_id_entidad()] = col1
-        self.colaboradores[col2.get_id_entidad()] = col2
+        # 4. Cargar Colaboradores
+        self.colaboradores.clear()
+        for row in self.db.get_colaboradores():
+            col_id, nombre, cargo, sueldo, horario, tel = row
+            colab = Colaborador(col_id, nombre, cargo, sueldo, horario, tel)
+            self.colaboradores[col_id] = colab
+        self.listar_colaboradores()
+
+        # 5. Cargar Facturas
+        self.facturas.clear()
+        for i in self.tree_facturas.get_children():
+            self.tree_facturas.delete(i)
+
+        for row in self.db.get_facturas():
+            f_id, cliente_id, producto_id, cantidad, total, fecha, metodo_pago = row
+            cliente_obj = self.clientes.get(cliente_id)
+            producto_obj = self.productos.get(producto_id)
+
+            if cliente_obj and producto_obj:
+                fact = Factura(f_id, cliente_obj, producto_obj, cantidad, fecha, metodo_pago)
+                fact.set_total(total)
+                self.facturas[f_id] = fact
+
+                self.tree_facturas.insert("", "end", values=(
+                    f_id,
+                    f"{cliente_obj.get_nombre()} {cliente_obj.get_apellido()}",
+                    producto_obj.get_nombre(),
+                    cantidad,
+                    metodo_pago,
+                    f"${total:.2f}",
+                    fecha
+                ))
+
+        self.actualizar_combos_ventas()
 
     # -------------------------------------------------------------------------
     # TAB 1: PRODUCTOS
     # -------------------------------------------------------------------------
     def build_productos_tab(self):
-        # Frame Formulario
-        form_frame = ttk.LabelFrame(self.tab_productos, text=" Registrar Nuevo Producto ")
+        form_frame = ttk.LabelFrame(self.tab_productos, text=" Registrar Nuevo Producto (ID Automático) ")
         form_frame.pack(fill="x", padx=10, pady=5)
 
-        ttk.Label(form_frame, text="ID:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
-        self.ent_prod_id = ttk.Entry(form_frame, width=12)
-        self.ent_prod_id.grid(row=0, column=1, padx=5, pady=5)
-
-        ttk.Label(form_frame, text="Nombre:").grid(row=0, column=2, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Nombre:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
         self.ent_prod_nombre = ttk.Entry(form_frame, width=20)
-        self.ent_prod_nombre.grid(row=0, column=3, padx=5, pady=5)
+        self.ent_prod_nombre.grid(row=0, column=1, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Categoría:").grid(row=0, column=4, sticky="w", padx=5, pady=5)
-        self.ent_prod_cat = ttk.Entry(form_frame, width=15)
-        self.ent_prod_cat.grid(row=0, column=5, padx=5, pady=5)
+        ttk.Label(form_frame, text="Categoría:").grid(row=0, column=2, sticky="w", padx=5, pady=5)
+        self.ent_prod_cat = ttk.Entry(form_frame, width=18)
+        self.ent_prod_cat.grid(row=0, column=3, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Marca:").grid(row=1, column=0, sticky="w", padx=5, pady=5)
-        self.ent_prod_marca = ttk.Entry(form_frame, width=12)
-        self.ent_prod_marca.grid(row=1, column=1, padx=5, pady=5)
+        ttk.Label(form_frame, text="Marca:").grid(row=0, column=4, sticky="w", padx=5, pady=5)
+        self.ent_prod_marca = ttk.Entry(form_frame, width=15)
+        self.ent_prod_marca.grid(row=0, column=5, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Precio ($):").grid(row=1, column=2, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Precio ($):").grid(row=1, column=0, sticky="w", padx=5, pady=5)
         self.ent_prod_precio = ttk.Entry(form_frame, width=20)
-        self.ent_prod_precio.grid(row=1, column=3, padx=5, pady=5)
+        self.ent_prod_precio.grid(row=1, column=1, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Stock:").grid(row=1, column=4, sticky="w", padx=5, pady=5)
-        self.ent_prod_stock = ttk.Entry(form_frame, width=15)
-        self.ent_prod_stock.grid(row=1, column=5, padx=5, pady=5)
+        ttk.Label(form_frame, text="Stock:").grid(row=1, column=2, sticky="w", padx=5, pady=5)
+        self.ent_prod_stock = ttk.Entry(form_frame, width=18)
+        self.ent_prod_stock.grid(row=1, column=3, padx=5, pady=5)
 
         btn_add_prod = ttk.Button(form_frame, text="➕ Agregar Producto", command=self.agregar_producto)
         btn_add_prod.grid(row=0, column=6, rowspan=2, padx=15, pady=5, sticky="nesw")
 
-        # Frame Operaciones adicionales sobre producto seleccionado
+        # Operaciones
         ops_frame = ttk.LabelFrame(self.tab_productos, text=" Acciones sobre Producto Seleccionado ")
         ops_frame.pack(fill="x", padx=10, pady=5)
 
@@ -159,7 +195,7 @@ class MarketGUI:
         btn_desc = ttk.Button(ops_frame, text="🏷️ Aplicar Descuento", command=self.aplicar_descuento_producto)
         btn_desc.grid(row=0, column=5, padx=5, pady=5)
 
-        # Tabla de Productos
+        # Tabla
         cols = ("ID", "Nombre", "Categoría", "Marca", "Precio", "Stock", "Fecha")
         self.tree_prod = ttk.Treeview(self.tab_productos, columns=cols, show="headings", height=12)
         for c in cols:
@@ -170,8 +206,6 @@ class MarketGUI:
         self.tree_prod.configure(yscrollcommand=scrollbar_prod.set)
         self.tree_prod.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=5)
         scrollbar_prod.pack(side="right", fill="y", padx=(0, 10), pady=5)
-
-        self.listar_productos()
 
     def listar_productos(self):
         for i in self.tree_prod.get_children():
@@ -189,7 +223,6 @@ class MarketGUI:
 
     def agregar_producto(self):
         try:
-            id_p = int(self.ent_prod_id.get().strip())
             nombre = self.ent_prod_nombre.get().strip()
             cat = self.ent_prod_cat.get().strip()
             marca = self.ent_prod_marca.get().strip()
@@ -200,25 +233,23 @@ class MarketGUI:
             if not nombre or not cat or not marca:
                 messagebox.showwarning("Atención", "Todos los campos de texto son obligatorios.")
                 return
-            if id_p in self.productos:
-                messagebox.showerror("Error", f"El producto con ID {id_p} ya existe.")
-                return
 
-            nuevo_prod = Producto(id_p, nombre, cat, marca, precio, stock, fecha)
-            self.productos[id_p] = nuevo_prod
+            # Insertar en SQLite (ID Auto-incrementable)
+            auto_id = self.db.insert_producto(nombre, cat, marca, precio, stock, fecha)
+
+            nuevo_prod = Producto(auto_id, nombre, cat, marca, precio, stock, fecha)
+            self.productos[auto_id] = nuevo_prod
             self.listar_productos()
             self.actualizar_combos_ventas()
-            self.status_var.set(f"Producto '{nombre}' agregado exitosamente.")
+            self.status_var.set(f"Producto '{nombre}' agregado en SQLite con ID #{auto_id}.")
 
-            # Limpiar entradas
-            self.ent_prod_id.delete(0, tk.END)
             self.ent_prod_nombre.delete(0, tk.END)
             self.ent_prod_cat.delete(0, tk.END)
             self.ent_prod_marca.delete(0, tk.END)
             self.ent_prod_precio.delete(0, tk.END)
             self.ent_prod_stock.delete(0, tk.END)
         except ValueError:
-            messagebox.showerror("Error", "Asegúrese de ingresar números válidos para ID, Precio y Stock.")
+            messagebox.showerror("Error", "Asegúrese de ingresar números válidos para Precio y Stock.")
 
     def actualizar_stock_producto(self):
         selected = self.tree_prod.selection()
@@ -231,10 +262,16 @@ class MarketGUI:
 
         try:
             cant = int(self.ent_stock_adjust.get().strip())
-            prod.actualizar_stock(cant)
+            nuevo_stock = prod.get_stock() + cant
+            if nuevo_stock < 0:
+                messagebox.showerror("Error", "El stock resultante no puede ser negativo.")
+                return
+            prod.set_stock(nuevo_stock)
+            self.db.update_producto_stock(prod_id, nuevo_stock)
             self.listar_productos()
+            self.actualizar_combos_ventas()
             self.ent_stock_adjust.delete(0, tk.END)
-            self.status_var.set(f"Stock actualizado para {prod.get_nombre()}. Nuevo stock: {prod.get_stock()}")
+            self.status_var.set(f"Stock actualizado en SQLite para {prod.get_nombre()}. Nuevo stock: {prod.get_stock()}")
         except ValueError:
             messagebox.showerror("Error", "Ingrese una cantidad entera válida para el stock.")
 
@@ -250,9 +287,11 @@ class MarketGUI:
         try:
             porcentaje = float(self.ent_desc.get().strip())
             prod.aplicar_descuento(porcentaje)
+            self.db.update_producto_precio(prod_id, prod.get_precio())
             self.listar_productos()
+            self.actualizar_combos_ventas()
             self.ent_desc.delete(0, tk.END)
-            self.status_var.set(f"Descuento de {porcentaje}% aplicado a {prod.get_nombre()}. Nuevo precio: ${prod.get_precio():.2f}")
+            self.status_var.set(f"Descuento de {porcentaje}% guardado en SQLite para {prod.get_nombre()}. Nuevo precio: ${prod.get_precio():.2f}")
         except ValueError:
             messagebox.showerror("Error", "Ingrese un porcentaje numérico válido.")
 
@@ -260,12 +299,12 @@ class MarketGUI:
     # TAB 2: CLIENTES
     # -------------------------------------------------------------------------
     def build_clientes_tab(self):
-        form_frame = ttk.LabelFrame(self.tab_clientes, text=" Registrar Nuevo Cliente ")
+        form_frame = ttk.LabelFrame(self.tab_clientes, text=" Registrar Nuevo Cliente (ID Automático) ")
         form_frame.pack(fill="x", padx=10, pady=5)
 
-        ttk.Label(form_frame, text="Cédula/ID:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
-        self.ent_cli_id = ttk.Entry(form_frame, width=12)
-        self.ent_cli_id.grid(row=0, column=1, padx=5, pady=5)
+        ttk.Label(form_frame, text="Cédula:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
+        self.ent_cli_cedula = ttk.Entry(form_frame, width=15)
+        self.ent_cli_cedula.grid(row=0, column=1, padx=5, pady=5)
 
         ttk.Label(form_frame, text="Nombre:").grid(row=0, column=2, sticky="w", padx=5, pady=5)
         self.ent_cli_nombre = ttk.Entry(form_frame, width=18)
@@ -276,7 +315,7 @@ class MarketGUI:
         self.ent_cli_apellido.grid(row=0, column=5, padx=5, pady=5)
 
         ttk.Label(form_frame, text="Edad:").grid(row=1, column=0, sticky="w", padx=5, pady=5)
-        self.ent_cli_edad = ttk.Entry(form_frame, width=12)
+        self.ent_cli_edad = ttk.Entry(form_frame, width=15)
         self.ent_cli_edad.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(form_frame, text="Dirección:").grid(row=1, column=2, sticky="w", padx=5, pady=5)
@@ -295,25 +334,25 @@ class MarketGUI:
         btn_add_cli.grid(row=2, column=4, columnspan=2, padx=15, pady=5, sticky="ew")
 
         # Tabla de Clientes
-        cols = ("Cédula", "Nombre", "Apellido", "Edad", "Dirección", "Teléfono", "Correo")
+        cols = ("ID", "Cédula", "Nombre", "Apellido", "Edad", "Dirección", "Teléfono", "Correo")
         self.tree_cli = ttk.Treeview(self.tab_clientes, columns=cols, show="headings", height=14)
         for c in cols:
             self.tree_cli.heading(c, text=c)
-            self.tree_cli.column(c, anchor="center" if c in ("Cédula", "Edad", "Teléfono") else "w", width=120)
+            self.tree_cli.column(c, anchor="center" if c in ("ID", "Cédula", "Edad", "Teléfono") else "w", width=110)
 
         scrollbar_cli = ttk.Scrollbar(self.tab_clientes, orient="vertical", command=self.tree_cli.yview)
         self.tree_cli.configure(yscrollcommand=scrollbar_cli.set)
         self.tree_cli.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=5)
         scrollbar_cli.pack(side="right", fill="y", padx=(0, 10), pady=5)
 
-        self.listar_clientes()
-
     def listar_clientes(self):
         for i in self.tree_cli.get_children():
             self.tree_cli.delete(i)
         for c in self.clientes.values():
+            cedula_val = getattr(c, '_cedula', 'N/A')
             self.tree_cli.insert("", "end", values=(
                 c.get_id_entidad(),
+                cedula_val,
                 c.get_nombre(),
                 c.get_apellido(),
                 c.get_edad(),
@@ -324,7 +363,7 @@ class MarketGUI:
 
     def agregar_cliente(self):
         try:
-            cedula = int(self.ent_cli_id.get().strip())
+            cedula = self.ent_cli_cedula.get().strip()
             nombre = self.ent_cli_nombre.get().strip()
             apellido = self.ent_cli_apellido.get().strip()
             edad = int(self.ent_cli_edad.get().strip())
@@ -332,22 +371,21 @@ class MarketGUI:
             telefono = self.ent_cli_tel.get().strip()
             correo = self.ent_cli_correo.get().strip()
 
-            if not nombre or not apellido or not direccion:
-                messagebox.showwarning("Atención", "Complete todos los datos obligatorios.")
+            if not cedula or not nombre or not apellido or not direccion:
+                messagebox.showwarning("Atención", "Complete los campos obligatorios del cliente.")
                 return
 
-            if cedula in self.clientes:
-                messagebox.showerror("Error", f"El cliente con cédula {cedula} ya está registrado.")
-                return
+            # Insertar en SQLite3 (ID Auto-incrementable)
+            auto_id = self.db.insert_cliente(cedula, nombre, apellido, edad, direccion, telefono, correo)
 
-            nuevo_cli = Cliente(cedula, nombre, apellido, edad, direccion, telefono, correo)
-            self.clientes[cedula] = nuevo_cli
+            nuevo_cli = Cliente(auto_id, nombre, apellido, edad, direccion, telefono, correo)
+            nuevo_cli._cedula = cedula
+            self.clientes[auto_id] = nuevo_cli
             self.listar_clientes()
             self.actualizar_combos_ventas()
-            self.status_var.set(f"Cliente '{nombre} {apellido}' registrado exitosamente.")
+            self.status_var.set(f"Cliente '{nombre} {apellido}' registrado en SQLite con ID #{auto_id}.")
 
-            # Limpiar
-            self.ent_cli_id.delete(0, tk.END)
+            self.ent_cli_cedula.delete(0, tk.END)
             self.ent_cli_nombre.delete(0, tk.END)
             self.ent_cli_apellido.delete(0, tk.END)
             self.ent_cli_edad.delete(0, tk.END)
@@ -355,43 +393,39 @@ class MarketGUI:
             self.ent_cli_tel.delete(0, tk.END)
             self.ent_cli_correo.delete(0, tk.END)
         except ValueError:
-            messagebox.showerror("Error", "Cédula y Edad deben ser valores numéricos enteros.")
+            messagebox.showerror("Error", "Edad debe ser un valor entero.")
 
     # -------------------------------------------------------------------------
     # TAB 3: PROVEEDORES
     # -------------------------------------------------------------------------
     def build_proveedores_tab(self):
-        form_frame = ttk.LabelFrame(self.tab_proveedores, text=" Registrar Nuevo Proveedor ")
+        form_frame = ttk.LabelFrame(self.tab_proveedores, text=" Registrar Nuevo Proveedor (ID Automático) ")
         form_frame.pack(fill="x", padx=10, pady=5)
 
-        ttk.Label(form_frame, text="ID Proveedor:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
-        self.ent_prov_id = ttk.Entry(form_frame, width=12)
-        self.ent_prov_id.grid(row=0, column=1, padx=5, pady=5)
-
-        ttk.Label(form_frame, text="Nombre:").grid(row=0, column=2, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Nombre:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
         self.ent_prov_nombre = ttk.Entry(form_frame, width=18)
-        self.ent_prov_nombre.grid(row=0, column=3, padx=5, pady=5)
+        self.ent_prov_nombre.grid(row=0, column=1, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Ciudad:").grid(row=0, column=4, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Ciudad:").grid(row=0, column=2, sticky="w", padx=5, pady=5)
         self.ent_prov_ciudad = ttk.Entry(form_frame, width=15)
-        self.ent_prov_ciudad.grid(row=0, column=5, padx=5, pady=5)
+        self.ent_prov_ciudad.grid(row=0, column=3, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Categoría:").grid(row=1, column=0, sticky="w", padx=5, pady=5)
-        self.ent_prov_cat = ttk.Entry(form_frame, width=12)
-        self.ent_prov_cat.grid(row=1, column=1, padx=5, pady=5)
+        ttk.Label(form_frame, text="Categoría:").grid(row=0, column=4, sticky="w", padx=5, pady=5)
+        self.ent_prov_cat = ttk.Entry(form_frame, width=15)
+        self.ent_prov_cat.grid(row=0, column=5, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Fecha Entrega:").grid(row=1, column=2, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Fecha Entrega:").grid(row=1, column=0, sticky="w", padx=5, pady=5)
         self.ent_prov_fecha = ttk.Entry(form_frame, width=18)
         self.ent_prov_fecha.insert(0, datetime.date.today().strftime("%Y-%m-%d"))
-        self.ent_prov_fecha.grid(row=1, column=3, padx=5, pady=5)
+        self.ent_prov_fecha.grid(row=1, column=1, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Teléfono:").grid(row=1, column=4, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Teléfono:").grid(row=1, column=2, sticky="w", padx=5, pady=5)
         self.ent_prov_tel = ttk.Entry(form_frame, width=15)
-        self.ent_prov_tel.grid(row=1, column=5, padx=5, pady=5)
+        self.ent_prov_tel.grid(row=1, column=3, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Correo:").grid(row=2, column=0, sticky="w", padx=5, pady=5)
-        self.ent_prov_correo = ttk.Entry(form_frame, width=25)
-        self.ent_prov_correo.grid(row=2, column=1, columnspan=3, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Correo:").grid(row=1, column=4, sticky="w", padx=5, pady=5)
+        self.ent_prov_correo = ttk.Entry(form_frame, width=18)
+        self.ent_prov_correo.grid(row=1, column=5, padx=5, pady=5)
 
         btn_add_prov = ttk.Button(form_frame, text="➕ Registrar Proveedor", command=self.agregar_proveedor)
         btn_add_prov.grid(row=2, column=4, columnspan=2, padx=15, pady=5, sticky="ew")
@@ -408,8 +442,6 @@ class MarketGUI:
         self.tree_prov.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=5)
         scrollbar_prov.pack(side="right", fill="y", padx=(0, 10), pady=5)
 
-        self.listar_proveedores()
-
     def listar_proveedores(self):
         for i in self.tree_prov.get_children():
             self.tree_prov.delete(i)
@@ -425,73 +457,63 @@ class MarketGUI:
             ))
 
     def agregar_proveedor(self):
-        try:
-            id_p = int(self.ent_prov_id.get().strip())
-            nombre = self.ent_prov_nombre.get().strip()
-            ciudad = self.ent_prov_ciudad.get().strip()
-            cat = self.ent_prov_cat.get().strip()
-            fecha = self.ent_prov_fecha.get().strip()
-            tel = self.ent_prov_tel.get().strip()
-            correo = self.ent_prov_correo.get().strip()
+        nombre = self.ent_prov_nombre.get().strip()
+        ciudad = self.ent_prov_ciudad.get().strip()
+        cat = self.ent_prov_cat.get().strip()
+        fecha = self.ent_prov_fecha.get().strip()
+        tel = self.ent_prov_tel.get().strip()
+        correo = self.ent_prov_correo.get().strip()
 
-            if not nombre or not ciudad or not cat:
-                messagebox.showwarning("Atención", "Complete los campos obligatorios del proveedor.")
-                return
+        if not nombre or not ciudad or not cat:
+            messagebox.showwarning("Atención", "Complete los campos obligatorios del proveedor.")
+            return
 
-            if id_p in self.proveedores:
-                messagebox.showerror("Error", f"El proveedor ID {id_p} ya existe.")
-                return
+        # Insertar en SQLite3 (ID Auto-incrementable)
+        auto_id = self.db.insert_proveedor(nombre, ciudad, cat, fecha, tel, correo)
 
-            nuevo_prov = Proveedor(id_p, ciudad, nombre, cat, fecha, tel, correo)
-            self.proveedores[id_p] = nuevo_prov
-            self.listar_proveedores()
-            self.status_var.set(f"Proveedor '{nombre}' registrado exitosamente.")
+        nuevo_prov = Proveedor(auto_id, ciudad, nombre, cat, fecha, tel, correo)
+        self.proveedores[auto_id] = nuevo_prov
+        self.listar_proveedores()
+        self.status_var.set(f"Proveedor '{nombre}' guardado en SQLite con ID #{auto_id}.")
 
-            self.ent_prov_id.delete(0, tk.END)
-            self.ent_prov_nombre.delete(0, tk.END)
-            self.ent_prov_ciudad.delete(0, tk.END)
-            self.ent_prov_cat.delete(0, tk.END)
-            self.ent_prov_tel.delete(0, tk.END)
-            self.ent_prov_correo.delete(0, tk.END)
-        except ValueError:
-            messagebox.showerror("Error", "ID debe ser un valor entero.")
+        self.ent_prov_nombre.delete(0, tk.END)
+        self.ent_prov_ciudad.delete(0, tk.END)
+        self.ent_prov_cat.delete(0, tk.END)
+        self.ent_prov_tel.delete(0, tk.END)
+        self.ent_prov_correo.delete(0, tk.END)
 
     # -------------------------------------------------------------------------
     # TAB 4: COLABORADORES
     # -------------------------------------------------------------------------
     def build_colaboradores_tab(self):
-        form_frame = ttk.LabelFrame(self.tab_colaboradores, text=" Registrar Nuevo Colaborador ")
+        form_frame = ttk.LabelFrame(self.tab_colaboradores, text=" Registrar Nuevo Colaborador (ID Automático) ")
         form_frame.pack(fill="x", padx=10, pady=5)
 
-        ttk.Label(form_frame, text="ID Colaborador:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
-        self.ent_col_id = ttk.Entry(form_frame, width=12)
-        self.ent_col_id.grid(row=0, column=1, padx=5, pady=5)
-
-        ttk.Label(form_frame, text="Nombre:").grid(row=0, column=2, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Nombre:").grid(row=0, column=0, sticky="w", padx=5, pady=5)
         self.ent_col_nombre = ttk.Entry(form_frame, width=18)
-        self.ent_col_nombre.grid(row=0, column=3, padx=5, pady=5)
+        self.ent_col_nombre.grid(row=0, column=1, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Cargo:").grid(row=0, column=4, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Cargo:").grid(row=0, column=2, sticky="w", padx=5, pady=5)
         self.ent_col_cargo = ttk.Entry(form_frame, width=15)
-        self.ent_col_cargo.grid(row=0, column=5, padx=5, pady=5)
+        self.ent_col_cargo.grid(row=0, column=3, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Sueldo ($):").grid(row=1, column=0, sticky="w", padx=5, pady=5)
-        self.ent_col_sueldo = ttk.Entry(form_frame, width=12)
-        self.ent_col_sueldo.grid(row=1, column=1, padx=5, pady=5)
+        ttk.Label(form_frame, text="Sueldo ($):").grid(row=0, column=4, sticky="w", padx=5, pady=5)
+        self.ent_col_sueldo = ttk.Entry(form_frame, width=15)
+        self.ent_col_sueldo.grid(row=0, column=5, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Horario:").grid(row=1, column=2, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Horario:").grid(row=1, column=0, sticky="w", padx=5, pady=5)
         self.ent_col_horario = ttk.Entry(form_frame, width=18)
         self.ent_col_horario.insert(0, "08:00-16:00")
-        self.ent_col_horario.grid(row=1, column=3, padx=5, pady=5)
+        self.ent_col_horario.grid(row=1, column=1, padx=5, pady=5)
 
-        ttk.Label(form_frame, text="Teléfono:").grid(row=1, column=4, sticky="w", padx=5, pady=5)
+        ttk.Label(form_frame, text="Teléfono:").grid(row=1, column=2, sticky="w", padx=5, pady=5)
         self.ent_col_tel = ttk.Entry(form_frame, width=15)
-        self.ent_col_tel.grid(row=1, column=5, padx=5, pady=5)
+        self.ent_col_tel.grid(row=1, column=3, padx=5, pady=5)
 
         btn_add_col = ttk.Button(form_frame, text="➕ Registrar Colaborador", command=self.agregar_colaborador)
         btn_add_col.grid(row=0, column=6, rowspan=2, padx=15, pady=5, sticky="nesw")
 
-        # Acciones adicionales
+        # Acciones
         ops_frame = ttk.LabelFrame(self.tab_colaboradores, text=" Acciones sobre Colaborador Seleccionado ")
         ops_frame.pack(fill="x", padx=10, pady=5)
 
@@ -513,8 +535,6 @@ class MarketGUI:
         self.tree_col.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=5)
         scrollbar_col.pack(side="right", fill="y", padx=(0, 10), pady=5)
 
-        self.listar_colaboradores()
-
     def listar_colaboradores(self):
         for i in self.tree_col.get_children():
             self.tree_col.delete(i)
@@ -530,7 +550,6 @@ class MarketGUI:
 
     def agregar_colaborador(self):
         try:
-            id_c = int(self.ent_col_id.get().strip())
             nombre = self.ent_col_nombre.get().strip()
             cargo = self.ent_col_cargo.get().strip()
             sueldo = float(self.ent_col_sueldo.get().strip())
@@ -541,23 +560,21 @@ class MarketGUI:
                 messagebox.showwarning("Atención", "Complete los campos obligatorios del colaborador.")
                 return
 
-            if id_c in self.colaboradores:
-                messagebox.showerror("Error", f"El colaborador ID {id_c} ya existe.")
-                return
+            # Insertar en SQLite3 (ID Auto-incrementable)
+            auto_id = self.db.insert_colaborador(nombre, cargo, sueldo, horario, tel)
 
-            nuevo_col = Colaborador(id_c, nombre, cargo, sueldo, horario, tel)
-            self.colaboradores[id_c] = nuevo_col
+            nuevo_col = Colaborador(auto_id, nombre, cargo, sueldo, horario, tel)
+            self.colaboradores[auto_id] = nuevo_col
             self.listar_colaboradores()
             self.actualizar_combos_ventas()
-            self.status_var.set(f"Colaborador '{nombre}' registrado exitosamente.")
+            self.status_var.set(f"Colaborador '{nombre}' guardado en SQLite con ID #{auto_id}.")
 
-            self.ent_col_id.delete(0, tk.END)
             self.ent_col_nombre.delete(0, tk.END)
             self.ent_col_cargo.delete(0, tk.END)
             self.ent_col_sueldo.delete(0, tk.END)
             self.ent_col_tel.delete(0, tk.END)
         except ValueError:
-            messagebox.showerror("Error", "Asegúrese de que el ID y Sueldo sean valores numéricos.")
+            messagebox.showerror("Error", "Sueldo debe ser un valor numérico.")
 
     def aumentar_sueldo_colaborador(self):
         selected = self.tree_col.selection()
@@ -571,9 +588,10 @@ class MarketGUI:
         try:
             inc = float(self.ent_col_inc.get().strip())
             colab.aumentar_sueldo(inc)
+            self.db.update_colaborador_sueldo(col_id, colab.get_sueldo())
             self.listar_colaboradores()
             self.ent_col_inc.delete(0, tk.END)
-            self.status_var.set(f"Sueldo aumentado para {colab.get_nombre()}. Nuevo sueldo: ${colab.get_sueldo():.2f}")
+            self.status_var.set(f"Sueldo actualizado en SQLite para {colab.get_nombre()}. Nuevo sueldo: ${colab.get_sueldo():.2f}")
         except ValueError:
             messagebox.showerror("Error", "Ingrese una cantidad numérica válida para el incremento.")
 
@@ -616,8 +634,8 @@ class MarketGUI:
         btn_facturar = ttk.Button(form_frame, text="⚡ Generar Factura y Procesar Venta", command=self.procesar_venta)
         btn_facturar.grid(row=5, column=0, columnspan=2, padx=5, pady=10, sticky="ew")
 
-        # Tabla de Historial de Facturas
-        table_frame = ttk.LabelFrame(left_frame, text=" Historial de Facturas Emitidas ")
+        # Tabla de Historial
+        table_frame = ttk.LabelFrame(left_frame, text=" Historial de Facturas Emitidas (SQLite) ")
         table_frame.pack(fill="both", expand=True, padx=5, pady=5)
 
         cols = ("ID Factura", "Cliente", "Producto", "Cant.", "Método", "Total", "Fecha")
@@ -631,26 +649,21 @@ class MarketGUI:
         self.tree_facturas.pack(side="left", fill="both", expand=True, padx=(5, 0), pady=5)
         scrollbar_fact.pack(side="right", fill="y", padx=(0, 5), pady=5)
 
-        # Área de texto para visualizar comprobante impreso
+        # Texto del comprobante
         self.txt_factura = scrolledtext.ScrolledText(right_frame, width=42, height=30, font=("Consolas", 9))
         self.txt_factura.pack(fill="both", expand=True, padx=5, pady=5)
 
-        self.actualizar_combos_ventas()
-
     def actualizar_combos_ventas(self):
-        # Actualizar clientes
         cli_list = [f"{c.get_id_entidad()} - {c.get_nombre()} {c.get_apellido()}" for c in self.clientes.values()]
         self.combo_cli["values"] = cli_list
         if cli_list:
             self.combo_cli.current(0)
 
-        # Actualizar productos
         prod_list = [f"{p.get_id_entidad()} - {p.get_nombre()} (${p.get_precio():.2f} | Stock: {p.get_stock()})" for p in self.productos.values()]
         self.combo_prod["values"] = prod_list
         if prod_list:
             self.combo_prod.current(0)
 
-        # Actualizar colaboradores
         col_list = [f"{col.get_id_entidad()} - {col.get_nombre()} ({col.get_cargo()})" for col in self.colaboradores.values()]
         self.combo_col["values"] = col_list
         if col_list:
@@ -680,39 +693,40 @@ class MarketGUI:
                 messagebox.showerror("Error de Stock", f"Stock insuficiente para {producto_obj.get_nombre()}. Stock actual: {producto_obj.get_stock()}")
                 return
 
-            # Descontar stock (encapsulado en la lógica del sistema)
-            producto_obj.actualizar_stock(-cant)
+            # Descontar stock en objeto y en SQLite
+            nuevo_stock = producto_obj.get_stock() - cant
+            producto_obj.set_stock(nuevo_stock)
+            self.db.update_producto_stock(prod_id, nuevo_stock)
 
-            # Crear factura
+            # Insertar Factura en SQLite (ID Auto-incrementable)
             fecha_hoy = datetime.date.today().strftime("%Y-%m-%d")
-            factura = Factura(self.autoincrement_factura, cliente_obj, producto_obj, cant, fecha_hoy, metodo_pago)
-            factura.calcular_total()
-            self.autoincrement_factura += 1
+            total = producto_obj.get_precio() * cant
 
-            # Crear detalle de factura
-            detalle = DetalleFactura(1000 + len(self.facturas), factura, producto_obj, cant)
-            detalle.calcular_subtotal()
+            factura_id = self.db.insert_factura(cli_id, prod_id, cant, total, fecha_hoy, metodo_pago)
 
-            # Crear VentaColaborador (comisión del 5%)
-            venta_col = VentaColaborador(2000 + len(self.facturas), colaborador_obj, factura, 0)
-            venta_col.calcular_comision(5.0)
-            self.ventas_colaborador.append(venta_col)
+            factura = Factura(factura_id, cliente_obj, producto_obj, cant, fecha_hoy, metodo_pago)
+            factura.set_total(total)
+            self.facturas[factura_id] = factura
 
-            # Guardar factura
-            self.facturas.append(factura)
+            # Insertar DetalleFactura en SQLite
+            self.db.insert_detalle_factura(factura_id, prod_id, cant, total)
+
+            # Insertar VentaColaborador (comisión del 5%)
+            comision = total * 0.05
+            self.db.insert_venta_colaborador(col_id, factura_id, comision)
 
             # Refrescar tablas
             self.listar_productos()
             self.actualizar_combos_ventas()
 
-            # Agregar a tabla de historial de facturas
+            # Insertar en tabla de historial
             self.tree_facturas.insert("", "end", values=(
-                factura.get_id_factura(),
+                factura_id,
                 f"{cliente_obj.get_nombre()} {cliente_obj.get_apellido()}",
                 producto_obj.get_nombre(),
                 cant,
                 metodo_pago,
-                f"${factura.get_total():.2f}",
+                f"${total:.2f}",
                 fecha_hoy
             ))
 
@@ -720,11 +734,11 @@ class MarketGUI:
             self.txt_factura.delete("1.0", tk.END)
             self.txt_factura.insert(tk.END, factura.mostrar_factura() + "\n\n")
             self.txt_factura.insert(tk.END, f"  Vendedor: {colaborador_obj.get_nombre()}\n")
-            self.txt_factura.insert(tk.END, f"  Comisión Vendedor (5%): ${venta_col.get_comision():.2f}\n")
+            self.txt_factura.insert(tk.END, f"  Comisión Vendedor (5%): ${comision:.2f}\n")
             self.txt_factura.insert(tk.END, f"  -----------------\n")
 
-            self.status_var.set(f"Factura #{factura.get_id_factura()} generada con éxito. Total: ${factura.get_total():.2f}")
-            messagebox.showinfo("Venta Exitosa", f"Factura #{factura.get_id_factura()} procesada con éxito.")
+            self.status_var.set(f"Factura #{factura_id} guardada en SQLite3. Total: ${total:.2f}")
+            messagebox.showinfo("Venta Exitosa", f"Factura #{factura_id} registrada con éxito en SQLite3.")
 
         except ValueError:
             messagebox.showerror("Error", "Ingrese una cantidad válida.")
